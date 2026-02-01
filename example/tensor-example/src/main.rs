@@ -262,7 +262,10 @@ fn main() -> Result<(), TensorError> {
     );
 
     let x_tensor = Tensor::build(x_range.clone(), vec![x_range.len()])?;
-    let normal_values = x_tensor.map(|_indices, x| formula::normal_distribution(x, mu, sigma));
+    let normal_values = x_tensor.map_with((mu, sigma), |_indices, x, (mu, sigma)| {
+        formula::normal_distribution(x, mu, sigma)
+    });
+    
 
     println!("  Normal distribution computed with map + formula");
     print!(
@@ -277,6 +280,43 @@ fn main() -> Result<(), TensorError> {
         let normal_val = normal_values[idx];
         println!("    x={:.1} -> {:.6}", x_val, normal_val);
     }
+
+
+    println!("\n=== Test matrix multiplication ===");
+    let mt = tensor!([
+        [1.0,0.0],
+        [0.0,1.0]
+    ])?;
+    mt.display();
+
+    let mt1 = tensor!([
+        [1.0,0.0],
+        [0.0,1.0]
+    ])?;
+    mt1.display();
+    let mt2 = mt.matmul(&mt1)?;
+
+    mt2.display();
+
+
+    println!("\n=== Test matrix multiplication complex ===");
+    // 全 1 矩阵用 ones 一次分配，避免 2 亿次循环；大矩阵务必用 --release 跑（可快一个数量级）
+    let mt = Tensor::ones(vec![10000, 10000])?;
+    let mt1 = Tensor::ones(vec![10000, 10000])?;
+    println!("Matrix multiplication complex test started (10000x10000, use --release for speed)");
+    let start = Instant::now();
+    let mt2 = mt.matmul(&mt1)?;
+    println!("  matmul elapsed: {:?}", start.elapsed());
+    
+    // 全 1 矩阵 @ 全 1 矩阵 => 每个元素 = 10000
+    for i in 0..10000 {
+        for j in 0..10000 {
+            assert_eq!(mt2[[i, j]], 10000.0, "at [{}, {}]", i, j);
+        }
+    }
+
+    println!("Matrix multiplication complex test passed");
+
 
     Ok(())
 }

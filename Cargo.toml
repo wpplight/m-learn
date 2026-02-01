@@ -7,7 +7,8 @@ members = ["crates/optim",
     "example/tensor-example",
     "example/draw-example",
     "example/formula-draw-example",
-
+    "example/normal-example",
+ 
     # 未来将添加更多包：
     # "crates/autograd",
     # "crates/nn",

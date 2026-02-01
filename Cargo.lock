@@ -593,6 +593,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "normal-example"
+version = "0.1.0"
+dependencies = [
+ "tensor",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1044,10 +1051,10 @@ dependencies = [
 name = "tensor"
 version = "0.1.0"
 dependencies = [
+ "formula",
  "num_cpus",
  "optim",
  "rand",
- "rayon",
 ]
 
 [[package]]

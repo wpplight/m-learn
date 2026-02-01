@@ -1,4 +1,6 @@
+use async_trait::async_trait;
 use std::fmt;
+use std::pin::Pin;
 
 /// 任务执行结果
 pub type TaskResult<T> = Result<T, TaskError>;
@@ -27,51 +29,44 @@ impl fmt::Display for TaskError {
     }
 }
 
-/// 任务状态
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TaskStatus {
-    Pending,
-    Running,
-    Completed,
-    Failed(TaskError),
-}
-
-/// 通用任务抽象
-pub trait Task: Send + 'static {
+/// 异步任务抽象（支持 async/await）
+#[async_trait]
+pub trait AsyncTask: Send + 'static {
     type Output: Send;
 
     fn name(&self) -> String;
-    fn execute(self) -> Self::Output;
+    async fn execute(self) -> Self::Output;
 }
 
-/// 函数任务包装器
-pub struct FnTask<F, O>
+/// 异步函数任务包装器（支持 async/await）
+pub struct AsyncFnTask<Fut, O>
 where
-    F: FnOnce() -> O + Send + 'static,
+    Fut: std::future::Future<Output = O> + Send + 'static,
     O: Send + 'static,
 {
     name: String,
-    func: F,
+    future: Fut,
     _phantom: std::marker::PhantomData<O>,
 }
 
-impl<F, O> FnTask<F, O>
+impl<Fut, O> AsyncFnTask<Fut, O>
 where
-    F: FnOnce() -> O + Send + 'static,
+    Fut: std::future::Future<Output = O> + Send + 'static,
     O: Send + 'static,
 {
-    pub fn new(name: impl Into<String>, func: F) -> Self {
+    pub fn new(name: impl Into<String>, future: Fut) -> Self {
         Self {
             name: name.into(),
-            func,
+            future,
             _phantom: std::marker::PhantomData,
         }
     }
 }
 
-impl<F, O> Task for FnTask<F, O>
+#[async_trait]
+impl<Fut, O> AsyncTask for AsyncFnTask<Fut, O>
 where
-    F: FnOnce() -> O + Send + 'static,
+    Fut: std::future::Future<Output = O> + Send + 'static,
     O: Send + 'static,
 {
     type Output = O;
@@ -80,33 +75,37 @@ where
         self.name.clone()
     }
 
-    fn execute(self) -> Self::Output {
-        (self.func)()
+    async fn execute(self) -> Self::Output {
+        self.future.await
     }
 }
 
-/// 闭包任务包装器（支持捕获）
-pub struct ClosureTask<O>
+/// 异步闭包任务包装器（支持 async/await）
+pub struct AsyncClosureTask<O>
 where
     O: Send + 'static,
 {
     name: String,
-    func: Box<dyn FnOnce() -> O + Send + 'static>,
+    future: Box<dyn std::future::Future<Output = O> + Send + 'static>,
 }
 
-impl<O> ClosureTask<O>
+impl<O> AsyncClosureTask<O>
 where
     O: Send + 'static,
 {
-    pub fn new(name: impl Into<String>, func: Box<dyn FnOnce() -> O + Send + 'static>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        future: Box<dyn std::future::Future<Output = O> + Send + 'static>,
+    ) -> Self {
         Self {
             name: name.into(),
-            func,
+            future,
         }
     }
 }
 
-impl<O> Task for ClosureTask<O>
+#[async_trait]
+impl<O> AsyncTask for AsyncClosureTask<O>
 where
     O: Send + 'static,
 {
@@ -116,7 +115,34 @@ where
         self.name.clone()
     }
 
-    fn execute(self) -> Self::Output {
-        (self.func)()
+    async fn execute(self) -> Self::Output {
+        Pin::from(self.future).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_async_fn_task() {
+        let task = AsyncFnTask::new("async-task", async { 24 * 2 });
+        assert_eq!(task.name(), "async-task");
+        let result = task.execute().await;
+        assert_eq!(result, 48);
+    }
+
+    #[tokio::test]
+    async fn test_async_closure_task() {
+        let task = AsyncClosureTask::new(
+            "async-closure",
+            Box::new(async move {
+                let x = 10;
+                x * 2
+            }),
+        );
+        assert_eq!(task.name(), "async-closure");
+        let result = task.execute().await;
+        assert_eq!(result, 20);
     }
 }
