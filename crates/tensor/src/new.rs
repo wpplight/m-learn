@@ -126,10 +126,10 @@ mod tests {
     #[test]
     fn test_normal_standard() {
         // N(0, 1) 标准正态分布
-        let t = Tensor::normal(vec![100], 0.0, 1.0).unwrap();
+        let t = Tensor::normal(vec![10000], 0.0, 1.0).unwrap();
 
         // 验证形状
-        assert_eq!(*t.shape(), vec![100]);
+        assert_eq!(*t.shape(), vec![10000]);
 
         // 验证数据范围（标准正态分布 99.7% 在 [-3, 3] 之间）
         let data = t.data();

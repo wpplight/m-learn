@@ -1,3 +1,4 @@
+pub mod activation;
 pub mod display;
 pub mod new;
 pub mod tensor;

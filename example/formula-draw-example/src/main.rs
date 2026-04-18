@@ -19,8 +19,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sigma = 1.0;
     println!("   Parameters: mu={}, sigma={}", mu, sigma);
 
-    let y_tensor = x_tensor.map_with((mu, sigma), |_indices, x, (mu, sigma)| {
-        formula::normal_distribution(x, mu, sigma)
+    let y_tensor = x_tensor.map(|_indices, x| {
+        formula::normal_distribution(x, 0.0, 1.0)
     });
     
     println!(

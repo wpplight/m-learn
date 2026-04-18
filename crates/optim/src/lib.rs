@@ -1,14 +1,8 @@
 pub mod pool;
 pub mod task;
 
-#[cfg(test)]
-mod tokio_tests;
+pub use task::{TaskError, TaskResult};
 
-/// 异步执行器（推荐用于有依赖的任务、IO 操作）
-pub use task::{AsyncTask, AsyncFnTask, AsyncClosureTask, TaskError, TaskResult};
+pub use pool::{global_config, PoolConfig, PoolInfo};
 
-/// 线程池配置
-pub use pool::{PoolConfig, PoolInfo};
-
-/// 公共 API（统一使用异步执行）
-pub use pool::GlobalAsyncPool;
+pub use pool::GlobalPool;

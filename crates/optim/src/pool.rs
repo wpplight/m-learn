@@ -1,283 +1,167 @@
-use num_cpus;
-use once_cell::sync::Lazy;
-use tokio::runtime::{Builder, Handle, Runtime};
-use tokio::task::JoinHandle;
+use rayon::prelude::*;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 
-/// 线程池配置
+pub const PARALLEL_THRESHOLD: usize = 100_000;
+
 #[derive(Debug, Clone)]
 pub struct PoolConfig {
-    pub worker_threads: Option<usize>,
-    pub max_blocking_threads: usize,
-    pub thread_name: Option<String>,
-    pub thread_stack_size: Option<usize>,
+    pub num_threads: Option<usize>,
+    pub thread_name_prefix: Option<String>,
 }
 
 impl Default for PoolConfig {
     fn default() -> Self {
         Self {
-            worker_threads: None,
-            max_blocking_threads: 512,
-            thread_name: None,
-            thread_stack_size: Some(8 * 1024 * 1024),
+            num_threads: None,
+            thread_name_prefix: None,
         }
     }
 }
 
 impl PoolConfig {
-    pub fn with_worker_threads(mut self, n: usize) -> Self {
-        self.worker_threads = Some(n);
+    pub fn with_num_threads(mut self, n: usize) -> Self {
+        self.num_threads = Some(n);
         self
     }
 
-    pub fn with_max_blocking_threads(mut self, n: usize) -> Self {
-        self.max_blocking_threads = n;
-        self
-    }
-
-    pub fn with_thread_name(mut self, name: impl Into<String>) -> Self {
-        self.thread_name = Some(name.into());
-        self
-    }
-
-    pub fn with_thread_stack_size(mut self, size: usize) -> Self {
-        self.thread_stack_size = Some(size);
+    pub fn with_thread_name_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.thread_name_prefix = Some(prefix.into());
         self
     }
 }
 
-/// 线程池信息
 #[derive(Debug, Clone)]
 pub struct PoolInfo {
-    pub worker_threads: usize,
-    pub max_blocking_threads: usize,
+    pub num_threads: usize,
 }
 
-/// 线程池 trait（Tokio 异步运行时）
-pub trait ThreadPool: Send + Sync {
-    /// 同步执行任务（阻塞等待结果）
-    fn execute_sync<F, R>(&self, f: F) -> R
-    where
-        F: FnOnce() -> R + Send + 'static,
-        R: Send + 'static;
+pub struct GlobalPool;
 
-    /// 异步执行任务（返回 JoinHandle）
-    fn spawn<Fut, T>(&self, future: Fut) -> JoinHandle<Fut::Output>
-    where
-        Fut: std::future::Future<Output = T> + Send + 'static,
-        T: Send + 'static;
-
-    /// 提交阻塞任务到专用线程池（不阻塞工作线程）
-    fn spawn_blocking<F, T>(&self, f: F) -> JoinHandle<T>
-    where
-        F: FnOnce() -> T + Send + 'static,
-        T: Send + 'static;
-
-    /// 获取线程池信息
-    fn pool_info(&self) -> PoolInfo;
-
-    /// 获取 Tokio runtime handle
-    fn handle(&self) -> Handle;
-}
-
-/// Tokio 线程池实现
-pub struct TokioPool {
-    runtime: Runtime,
-    handle: Handle,
-    config: PoolConfig,
-}
-
-impl TokioPool {
-    /// 创建新的 Tokio 运行时
-    pub fn new(config: PoolConfig) -> Self {
-        let worker_threads = config.worker_threads.unwrap_or_else(num_cpus::get);
-        let thread_name = config
-            .thread_name
-            .clone()
-            .unwrap_or_else(|| String::from("tokio-worker"));
-        let stack_size = config.thread_stack_size.unwrap_or(8 * 1024 * 1024);
-
-        let runtime = Builder::new_multi_thread()
-            .worker_threads(worker_threads)
-            .max_blocking_threads(config.max_blocking_threads)
-            .thread_name(thread_name.clone())
-            .thread_stack_size(stack_size)
-            .enable_all()
+static GLOBAL_POOL: once_cell::sync::Lazy<ThreadPool> =
+    once_cell::sync::Lazy::new(|| {
+        ThreadPoolBuilder::new()
+            .num_threads(global_config().num_threads.unwrap_or_else(num_cpus::get))
+            .thread_name(|i| {
+                global_config()
+                    .thread_name_prefix
+                    .clone()
+                    .map(|p| format!("{}-{}", p, i))
+                    .unwrap_or_else(|| format!("rayon-{}", i))
+            })
             .build()
-            .unwrap();
+            .unwrap()
+    });
 
-        let handle = runtime.handle().clone();
+static CONFIG: once_cell::sync::Lazy<PoolConfig> =
+    once_cell::sync::Lazy::new(|| PoolConfig::default());
 
-        Self { runtime, handle, config }
-    }
-
-    /// 从全局配置创建
-    pub fn from_global() -> Self {
-        Self::new(PoolConfig::default())
-    }
+pub fn global_config() -> &'static PoolConfig {
+    &CONFIG
 }
 
-impl ThreadPool for TokioPool {
-    fn execute_sync<F, T>(&self, f: F) -> T
+impl GlobalPool {
+    pub fn install<OP, R>(op: OP) -> R
     where
-        F: FnOnce() -> T + Send + 'static,
-        T: Send + 'static,
+        OP: FnOnce() -> R + Send,
+        R: Send,
     {
-        self.runtime.block_on(async move { f() })
+        GLOBAL_POOL.install(op)
     }
 
-    fn spawn<Fut, T>(&self, future: Fut) -> JoinHandle<Fut::Output>
-    where
-        Fut: std::future::Future<Output = T> + Send + 'static,
-        T: Send + 'static,
-    {
-        self.handle.spawn(future)
-    }
-
-    fn spawn_blocking<F, T>(&self, f: F) -> JoinHandle<T>
-    where
-        F: FnOnce() -> T + Send + 'static,
-        T: Send + 'static,
-    {
-        self.handle.spawn_blocking(f)
-    }
-
-    fn pool_info(&self) -> PoolInfo {
+    pub fn pool_info() -> PoolInfo {
         PoolInfo {
-            worker_threads: self.config.worker_threads.unwrap_or_else(num_cpus::get),
-            max_blocking_threads: self.config.max_blocking_threads,
+            num_threads: GLOBAL_POOL.current_num_threads(),
         }
     }
 
-    fn handle(&self) -> Handle {
-        self.handle.clone()
+    pub fn current_thread_index() -> Option<usize> {
+        GLOBAL_POOL.current_thread_index()
+    }
+
+    pub fn num_threads() -> usize {
+        GLOBAL_POOL.current_num_threads()
+    }
+
+    pub fn available_parallelism() -> usize {
+        rayon::current_num_threads()
+    }
+
+    pub fn should_parallelize(total_items: usize) -> bool {
+        total_items >= PARALLEL_THRESHOLD
+    }
+
+    pub fn parallel_chunk_size(total_items: usize) -> usize {
+        let num_threads = Self::num_threads();
+        if total_items <= num_threads {
+            return 1;
+        }
+        (total_items + num_threads - 1) / num_threads
+    }
+
+    pub fn optimal_num_chunks(total_items: usize) -> usize {
+        let num_threads = Self::num_threads();
+        num_threads.min(total_items)
     }
 }
 
-/// 全局异步线程池（单例模式）
-pub struct GlobalAsyncPool;
+pub fn par_map<T, R, F>(data: &[T], f: F) -> Vec<R>
+where
+    T: Send + Sync,
+    R: Send,
+    F: Fn(&T) -> R + Send + Sync + Clone + 'static,
+{
+    data.par_iter().map(f).collect()
+}
 
-static GLOBAL_POOL: Lazy<TokioPool> = Lazy::new(|| TokioPool::from_global());
-
-impl GlobalAsyncPool {
-    /// 同步执行单个任务（阻塞等待）
-    pub fn execute_sync<F, T>(f: F) -> T
-    where
-        F: FnOnce() -> T + Send + 'static,
-        T: Send + 'static,
-    {
-        GLOBAL_POOL.execute_sync(f)
-    }
-
-    /// 异步执行任务（返回 JoinHandle）
-    pub fn spawn<Fut, T>(future: Fut) -> JoinHandle<Fut::Output>
-    where
-        Fut: std::future::Future<Output = T> + Send + 'static,
-        T: Send + 'static,
-    {
-        GLOBAL_POOL.spawn(future)
-    }
-
-    /// 提交阻塞任务（CPU 密集型，不阻塞工作线程）
-    pub fn spawn_blocking<F, T>(f: F) -> JoinHandle<T>
-    where
-        F: FnOnce() -> T + Send + 'static,
-        T: Send + 'static,
-    {
-        GLOBAL_POOL.spawn_blocking(f)
-    }
-
-    /// 获取线程池信息
-    pub fn pool_info() -> PoolInfo {
-        GLOBAL_POOL.pool_info()
-    }
-
-    /// 获取 Tokio runtime handle
-    pub fn handle() -> Handle {
-        GLOBAL_POOL.handle()
-    }
-
-    /// 阻塞等待多个 JoinHandle
-    pub async fn join_all<T>(handles: Vec<JoinHandle<T>>) -> Vec<T>
-    where
-        T: Send + 'static,
-    {
-        futures::future::join_all(handles)
-            .await
-            .into_iter()
-            .map(|r| r.unwrap())
-            .collect()
-    }
+pub fn par_sum<T>(data: &[T]) -> T
+where
+    T: Send + Sync + std::iter::Sum + Clone + 'static,
+{
+    data.par_iter().cloned().sum()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// execute_sync 内部使用 block_on，不能在已有 runtime 内调用，故用普通 #[test]
     #[test]
-    fn test_tokio_pool_sync() {
-        let pool = TokioPool::new(PoolConfig::default());
-        let result = pool.execute_sync(|| 42);
+    fn test_global_pool_info() {
+        let info = GlobalPool::pool_info();
+        assert!(info.num_threads > 0);
+    }
+
+    #[test]
+    fn test_install() {
+        let result = GlobalPool::install(|| 42);
         assert_eq!(result, 42);
     }
 
-    /// execute_sync 内部使用 block_on，不能在已有 runtime 内调用，故用普通 #[test]
     #[test]
-    fn test_global_pool_sync() {
-        let result = GlobalAsyncPool::execute_sync(|| 10);
-        assert_eq!(result, 10);
+    fn test_par_map() {
+        let data = vec![1, 2, 3, 4, 5];
+        let result: Vec<i32> = par_map(&data, |&x| x * 2);
+        assert_eq!(result, vec![2, 4, 6, 8, 10]);
     }
 
-    #[tokio::test]
-    async fn test_pool_info() {
-        let info = GlobalAsyncPool::pool_info();
-        assert!(info.worker_threads > 0);
-        assert_eq!(info.max_blocking_threads, 512);
+    #[test]
+    fn test_par_sum() {
+        let data = vec![1, 2, 3, 4, 5];
+        let result: i32 = par_sum(&data);
+        assert_eq!(result, 15);
     }
 
-    #[tokio::test]
-    async fn test_spawn_await_result() {
-        let handle = GlobalAsyncPool::spawn(async { 42 });
-        let result = handle.await.unwrap();
-        assert_eq!(result, 42);
+    #[test]
+    fn test_parallel_chunk_size() {
+        let threads = GlobalPool::num_threads();
+        assert!(GlobalPool::parallel_chunk_size(threads - 1) >= 1);
+        assert!(GlobalPool::parallel_chunk_size(threads * 2) >= 2);
     }
 
-    #[tokio::test]
-    async fn test_spawn_blocking() {
-        let handle = GlobalAsyncPool::spawn_blocking(|| 24i32);
-        let result = handle.await.unwrap();
-        assert_eq!(result, 24);
-    }
-
-    #[tokio::test]
-    async fn test_join_all() {
-        let handles: Vec<_> = (0..5)
-            .map(|i| GlobalAsyncPool::spawn(async move { i * 2 }))
-            .collect();
-
-        let results = GlobalAsyncPool::join_all(handles).await;
-        assert_eq!(results, vec![0, 2, 4, 6, 8]);
-    }
-
-    #[tokio::test]
-    async fn test_nested_spawn_no_deadlock() {
-        use tokio::sync::mpsc;
-        let (tx, mut rx) = mpsc::channel(10);
-
-        for i in 0..5 {
-            let tx = tx.clone();
-            GlobalAsyncPool::spawn(async move {
-                let result = i * 2;
-                let _ = tx.send(result).await;
-            });
-        }
-        drop(tx);
-
-        let mut results = Vec::new();
-        while let Some(v) = rx.recv().await {
-            results.push(v);
-        }
-        results.sort();
-        assert_eq!(results, vec![0, 2, 4, 6, 8]);
+    #[test]
+    fn test_optimal_num_chunks() {
+        let threads = GlobalPool::num_threads();
+        assert_eq!(GlobalPool::optimal_num_chunks(2), 2);
+        assert_eq!(GlobalPool::optimal_num_chunks(threads), threads);
+        assert!(GlobalPool::optimal_num_chunks(threads + 10) <= threads);
     }
 }
