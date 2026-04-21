@@ -1,18 +1,10 @@
 use tensor::Tensor;
-use std::collections::HashMap;
+use crate::loss::LossResult;
 
 pub trait Module: Send + Sync {
-    fn forward(&self, input: &Tensor) -> Tensor;
-    
-    fn parameters(&self) -> Vec<Tensor> {
-        Vec::new()
-    }
-    
-    fn named_parameters(&self) -> HashMap<String, Tensor> {
-        HashMap::new()
-    }
-    
-    fn name(&self) -> String {
-        "Module".to_string()
-    }
+    fn forward(&mut self, x: &Tensor) -> Tensor;
+    fn backward(&mut self, grad: &LossResult) -> Tensor;
+    fn update(&mut self, lr: f32);
+    fn parameters(&self) -> Vec<Tensor>;
+    fn parameters_mut(&mut self) -> Vec<&mut Tensor>;
 }

@@ -62,4 +62,40 @@ impl Tensor {
     pub fn sum(&self) -> f32 {
         self.data().iter().sum()
     }
+    
+    pub fn sum_axis(&self, axis: usize) -> Tensor {
+        let shape = self.shape();
+        let ndim = shape.len();
+        
+        if axis >= ndim {
+            panic!("Axis {} out of range for tensor with {} dimensions", axis, ndim);
+        }
+        
+        let inner_size: usize = shape[axis + 1..].iter().product();
+        let outer_size: usize = shape[..axis].iter().product();
+        let dim_size = shape[axis];
+        
+        let data = self.data();
+        let mut result = Vec::with_capacity(outer_size * inner_size);
+        
+        for outer_idx in 0..outer_size {
+            for inner_idx in 0..inner_size {
+                let mut sum = 0.0f32;
+                for d in 0..dim_size {
+                    let idx = outer_idx * dim_size * inner_size + d * inner_size + inner_idx;
+                    sum += data[idx];
+                }
+                result.push(sum);
+            }
+        }
+        
+        let mut new_shape = shape.to_vec();
+        new_shape.remove(axis);
+        
+        if new_shape.len() == 0 {
+            new_shape.push(1);
+        }
+        
+        Tensor::build(result, new_shape).unwrap()
+    }
 }

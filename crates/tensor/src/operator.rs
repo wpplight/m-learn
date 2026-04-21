@@ -427,6 +427,7 @@ impl Tensor {
     }
 }
 
+#[allow(dead_code)]
 fn chunk_ranges(len: usize, n: usize) -> Vec<(usize, usize)> {
     if len == 0 || n == 0 {
         return vec![];
@@ -841,8 +842,8 @@ impl Tensor {
                         .map_err(|_| TensorError::SliceError(format!("Invalid start index: {}", start)))?;
                     (s, shape[dim_idx])
                 }
-                ["", end] => (0, shape[dim_idx]),
-                [start, ""] => (0, shape[dim_idx]),
+                ["", _] => (0, shape[dim_idx]),
+                [_, ""] => (0, shape[dim_idx]),
                 [start, end] => {
                     let s = start.parse::<usize>()
                         .map_err(|_| TensorError::SliceError(format!("Invalid start index: {}", start)))?;
@@ -919,46 +920,28 @@ impl Tensor {
             return Err(TensorError::InvalidShape);
         }
         
-        let mut new_shape = shape.to_vec();
-        new_shape[ndim - 2] = shape[ndim - 1];
-        new_shape[ndim - 1] = shape[ndim - 2];
+        let rows = shape[ndim - 2];
+        let cols = shape[ndim - 1];
+        let outer_size = if ndim == 2 { 1 } else { shape[..ndim - 2].iter().product() };
         
-        let strides: Vec<usize> = (0..ndim)
-            .map(|i| {
-                if i == ndim - 1 {
-                    1
-                } else {
-                    shape[i + 1..].iter().product()
+        let data = self.data();
+        let mut result = Vec::with_capacity(data.len());
+        
+        for outer in 0..outer_size {
+            for col in 0..cols {
+                for row in 0..rows {
+                    let old_idx = outer * rows * cols + row * cols + col;
+                    let new_idx = outer * rows * cols + col * rows + row;
+                    if new_idx < data.len() {
+                        result.push(data[old_idx]);
+                    }
                 }
-            })
-            .collect();
-        
-        let old_strides: Vec<usize> = (0..ndim)
-            .map(|i| {
-                if i == ndim - 1 {
-                    1
-                } else {
-                    shape[i + 1..].iter().product()
-                }
-            })
-            .collect();
-        
-        let total_size: usize = shape.iter().product();
-        let mut result = Vec::with_capacity(total_size);
-        
-        for new_idx in 0..total_size {
-            let mut old_indices = vec![0usize; ndim];
-            let mut temp = new_idx;
-            for i in 0..ndim {
-                old_indices[i] = (temp / strides[i]) % new_shape[i];
             }
-            
-            old_indices[ndim - 2] = shape[ndim - 1];
-            old_indices[ndim - 1] = shape[ndim - 2];
-            
-            let old_idx: usize = old_indices.iter().enumerate().map(|(i, &idx)| idx * old_strides[i]).sum();
-            result.push(self.data()[old_idx]);
         }
+        
+        let mut new_shape = shape.clone();
+        new_shape[ndim - 2] = cols;
+        new_shape[ndim - 1] = rows;
         
         Tensor::build(result, new_shape)
     }
@@ -1462,6 +1445,7 @@ impl SliceRange {
 
 #[derive(Debug, Clone)]
 pub struct MultiSlice {
+    #[allow(dead_code)]
     ranges: Vec<SliceRange>,
 }
 

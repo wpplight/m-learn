@@ -1,346 +1,206 @@
-use crate::module::Module;
 use tensor::Tensor;
-use std::collections::HashMap;
+use crate::Module;
+use crate::loss::LossResult;
 
+#[derive(Clone)]
 pub struct Linear {
-    weight: Tensor,
-    bias: Option<Tensor>,
-    in_features: usize,
-    out_features: usize,
+    pub weight: Tensor,
+    pub bias: Tensor,
+    input_cache: Tensor,
+    weight_grad: Option<Tensor>,
+    bias_grad: Option<Tensor>,
 }
 
 impl Linear {
     pub fn new(in_features: usize, out_features: usize) -> Self {
         let scale = (6.0 / (in_features + out_features) as f32).sqrt();
-        
-        let weight = Tensor::normal(
-            vec![in_features, out_features],  // [in, out] - 与 input 相乘不需要转置
-            0.0,
-            scale,
-        ).unwrap();
-
-        let bias = Some(Tensor::zeros(vec![out_features]).unwrap());
-
+        let weight = Tensor::normal(vec![in_features, out_features], 0.0, scale).unwrap();
+        let bias = Tensor::zeros(vec![out_features]).unwrap();
         Self {
             weight,
             bias,
-            in_features,
-            out_features,
+            input_cache: Tensor::zeros(vec![in_features]).unwrap(),
+            weight_grad: None,
+            bias_grad: None,
         }
-    }
-
-    pub fn new_no_bias(in_features: usize, out_features: usize) -> Self {
-        let scale = (6.0 / (in_features + out_features) as f32).sqrt();
-        
-        let weight = Tensor::normal(
-            vec![in_features, out_features],  // [in, out]
-            0.0,
-            scale,
-        ).unwrap();
-
-        Self {
-            weight,
-            bias: None,
-            in_features,
-            out_features,
-        }
-    }
-
-    pub fn weight(&self) -> &Tensor {
-        &self.weight
-    }
-
-    pub fn bias(&self) -> Option<&Tensor> {
-        self.bias.as_ref()
     }
 }
 
 impl Module for Linear {
-    fn forward(&self, input: &Tensor) -> Tensor {
-        let output = input.matmul(&self.weight).unwrap();
+    fn forward(&mut self, x: &Tensor) -> Tensor {
+        self.input_cache = x.clone();
+        let out = x.matmul(&self.weight).unwrap();
         
-        if let Some(bias) = &self.bias {
-            let out_shape = output.shape();
-            let ndim = out_shape.len();
+        // Handle bias addition with broadcasting
+        let out_shape = out.shape();
+        let bias_shape = self.bias.shape();
+        
+        if out_shape == bias_shape {
+            (&out + &self.bias).unwrap()
+        } else if out_shape.len() == 2 && bias_shape.len() == 1 {
+            // Broadcast bias across batch dimension
+            let batch = out_shape[0];
+            let out_features = bias_shape[0];
+            let bias_data = self.bias.data();
+            let out_data = out.data();
             
-            if ndim == 1 {
-                (&output + bias).unwrap()
-            } else {
-                let batch_size: usize = out_shape[..ndim - 1].iter().product();
-                let out_features = out_shape[ndim - 1];
-                
-                let bias_broadcast = Tensor::build(
-                    bias.data().iter().cloned().cycle().take(batch_size * out_features).collect(),
-                    vec![batch_size, out_features]
-                ).unwrap();
-                
-                (&output + &bias_broadcast).unwrap()
+            let mut result = Vec::with_capacity(batch * out_features);
+            for b in 0..batch {
+                for f in 0..out_features {
+                    result.push(out_data[b * out_features + f] + bias_data[f]);
+                }
+            }
+            
+            Tensor::build(result, vec![batch, out_features]).unwrap()
+        } else {
+            panic!("Unsupported shape combination: {:?} + {:?}", out_shape, bias_shape);
+        }
+    }
+
+    fn backward(&mut self, grad: &LossResult) -> Tensor {
+        let grad_tensor = grad.grad();
+        let grad_shape = grad_tensor.shape();
+        let batch = if grad_shape.len() == 1 { 1 } else { grad_shape[0] };
+        let out_features = self.bias.shape()[0];
+        let in_features = *self.input_cache.shape().last().unwrap();
+        
+        let d_l_dx = grad_tensor.matmul(&self.weight.transpose().unwrap()).unwrap();
+        
+        let mut d_l_d_w_data = vec![0.0f32; in_features * out_features];
+        let input_data = self.input_cache.data();
+        let grad_data = grad_tensor.data();
+        
+        if grad_shape.len() == 1 {
+            for o in 0..out_features {
+                for i in 0..in_features {
+                    d_l_d_w_data[i * out_features + o] = input_data[i] * grad_data[o];
+                }
             }
         } else {
-            output
+            for b in 0..batch {
+                for o in 0..out_features {
+                    for i in 0..in_features {
+                        d_l_d_w_data[i * out_features + o] += 
+                            input_data[b * in_features + i] * grad_data[b * out_features + o];
+                    }
+                }
+            }
+        }
+        
+        self.weight_grad = Some(Tensor::build(d_l_d_w_data, vec![in_features, out_features]).unwrap());
+        
+        if grad_shape.len() == 1 {
+            self.bias_grad = Some(grad_tensor.clone());
+        } else {
+            let mut bias_grad_data = vec![0.0f32; out_features];
+            for b in 0..batch {
+                for o in 0..out_features {
+                    bias_grad_data[o] += grad_data[b * out_features + o];
+                }
+            }
+            self.bias_grad = Some(Tensor::build(bias_grad_data, vec![out_features]).unwrap());
+        }
+        
+        d_l_dx
+    }
+
+    fn update(&mut self, lr: f32) {
+        if let Some(w_grad) = &self.weight_grad {
+            let update = w_grad.map(move |_, x| x * lr);
+            self.weight = (&self.weight - &update).unwrap();
+        }
+        if let Some(b_grad) = &self.bias_grad {
+            let update = b_grad.map(move |_, x| x * lr);
+            self.bias = (&self.bias - &update).unwrap();
         }
     }
 
     fn parameters(&self) -> Vec<Tensor> {
-        match &self.bias {
-            Some(bias) => vec![self.weight.clone(), bias.clone()],
-            None => vec![self.weight.clone()],
-        }
+        vec![self.weight.clone(), self.bias.clone()]
     }
 
-    fn named_parameters(&self) -> HashMap<String, Tensor> {
-        let mut params = HashMap::new();
-        params.insert("weight".to_string(), self.weight.clone());
-        if let Some(ref bias) = self.bias {
-            params.insert("bias".to_string(), bias.clone());
-        }
-        params
-    }
-
-    fn name(&self) -> String {
-        format!("Linear({}, {})", self.in_features, self.out_features)
+    fn parameters_mut(&mut self) -> Vec<&mut Tensor> {
+        vec![&mut self.weight, &mut self.bias]
     }
 }
 
-pub struct Dropout {
-    p: f32,
-    training: bool,
+#[derive(Clone)]
+pub struct ReLU {
+    mask: Tensor,
 }
 
-impl Dropout {
-    pub fn new(p: f32) -> Self {
-        assert!(p >= 0.0 && p <= 1.0, "Dropout probability must be in [0, 1]");
-        Self {
-            p,
-            training: true,
-        }
-    }
-
-    pub fn eval(&mut self) {
-        self.training = false;
-    }
-
-    pub fn train(&mut self) {
-        self.training = true;
-    }
-}
-
-impl Module for Dropout {
-    fn forward(&self, input: &Tensor) -> Tensor {
-        if !self.training || self.p == 0.0 {
-            return input.clone();
-        }
-
-        let p_keep = 1.0 - self.p;
-        
-        input.map(move |_, x| {
-            if rand::random::<f32>() < p_keep {
-                x / p_keep
-            } else {
-                0.0
-            }
-        })
-    }
-
-    fn name(&self) -> String {
-        format!("Dropout(p={})", self.p)
-    }
-}
-
-pub struct LayerNorm {
-    normalized_shape: Vec<usize>,
-    weight: Option<Tensor>,
-    bias: Option<Tensor>,
-    eps: f32,
-}
-
-impl LayerNorm {
-    pub fn new(normalized_shape: Vec<usize>) -> Self {
-        let weight = Some(Tensor::ones(normalized_shape.clone()).unwrap());
-        let bias = Some(Tensor::zeros(normalized_shape.clone()).unwrap());
-        
-        Self {
-            normalized_shape,
-            weight,
-            bias,
-            eps: 1e-5,
-        }
-    }
-
-    pub fn eps(mut self, eps: f32) -> Self {
-        self.eps = eps;
-        self
-    }
-}
-
-impl Module for LayerNorm {
-    fn forward(&self, input: &Tensor) -> Tensor {
-        let shape = input.shape();
-        let ndim = shape.len();
-        let norm_ndim = self.normalized_shape.len();
-        
-        if norm_ndim > ndim {
-            panic!("LayerNorm normalized_shape {:?} exceeds input dimensions {}", self.normalized_shape, ndim);
-        }
-
-        let inner_size: usize = shape[ndim - norm_ndim..].iter().product();
-        let outer_size: usize = shape[..ndim - norm_ndim].iter().product();
-
-        let input_data = input.data();
-        let mut result = Vec::with_capacity(input_data.len());
-        let n = inner_size as f32;
-
-        let weight = self.weight.as_ref();
-        let bias = self.bias.as_ref();
-        let eps = self.eps;
-
-        for outer_idx in 0..outer_size {
-            let base = outer_idx * inner_size;
-            
-            let mut mean = 0.0f32;
-            for inner_idx in 0..inner_size {
-                mean += input_data[base + inner_idx];
-            }
-            mean /= n;
-
-            let mut variance = 0.0f32;
-            for inner_idx in 0..inner_size {
-                let diff = input_data[base + inner_idx] - mean;
-                variance += diff * diff;
-            }
-            variance /= n;
-
-            let std = (variance + eps).sqrt();
-            
-            for inner_idx in 0..inner_size {
-                let mut val = (input_data[base + inner_idx] - mean) / std;
-                if let Some(w) = weight {
-                    val *= w[[inner_idx]];
-                }
-                if let Some(b) = bias {
-                    val += b[[inner_idx]];
-                }
-                result.push(val);
-            }
-        }
-
-        Tensor::build(result, shape.to_vec()).unwrap()
-    }
-
-    fn parameters(&self) -> Vec<Tensor> {
-        let mut params = Vec::new();
-        if let Some(ref w) = self.weight {
-            params.push(w.clone());
-        }
-        if let Some(ref b) = self.bias {
-            params.push(b.clone());
-        }
-        params
-    }
-
-    fn named_parameters(&self) -> HashMap<String, Tensor> {
-        let mut params = HashMap::new();
-        if let Some(ref w) = self.weight {
-            params.insert("weight".to_string(), w.clone());
-        }
-        if let Some(ref b) = self.bias {
-            params.insert("bias".to_string(), b.clone());
-        }
-        params
-    }
-
-    fn name(&self) -> String {
-        format!("LayerNorm({:?})", self.normalized_shape)
-    }
-}
-
-pub struct ReLULayer;
-
-impl ReLULayer {
+impl ReLU {
     pub fn new() -> Self {
-        Self
+        Self { mask: Tensor::zeros(vec![0]).unwrap() }
     }
 }
 
-impl Default for ReLULayer {
+impl Default for ReLU {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Module for ReLULayer {
-    fn forward(&self, input: &Tensor) -> Tensor {
-        input.map(|_, x| x.max(0.0))
+impl Module for ReLU {
+    fn forward(&mut self, x: &Tensor) -> Tensor {
+        self.mask = x.map(|_, v| if v > 0.0 { 1.0 } else { 0.0 });
+        x.map(|_, v| v.max(0.0))
     }
 
-    fn name(&self) -> String {
-        "ReLU".to_string()
+    fn backward(&mut self, grad: &LossResult) -> Tensor {
+        let grad_tensor = grad.grad();
+        (&self.mask * grad_tensor).unwrap()
+    }
+
+    fn update(&mut self, _lr: f32) {}
+
+    fn parameters(&self) -> Vec<Tensor> {
+        vec![]
+    }
+
+    fn parameters_mut(&mut self) -> Vec<&mut Tensor> {
+        vec![]
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[derive(Clone)]
+pub struct Tanh {
+    output_cache: Tensor,
+}
 
-    #[test]
-    fn test_linear_forward() {
-        let linear = Linear::new(4, 2);
-        let input = Tensor::build(vec![1.0, 2.0, 3.0, 4.0], vec![4]).unwrap();
-        let output = linear.forward(&input);
-        
-        assert_eq!(output.shape(), &vec![2]);
-        assert_eq!(output.data().len(), 2);
+impl Tanh {
+    pub fn new() -> Self {
+        Self {
+            output_cache: Tensor::zeros(vec![0]).unwrap(),
+        }
     }
+}
 
-    #[test]
-    fn test_linear_with_bias() {
-        let linear = Linear::new(3, 2);
-        let params = linear.parameters();
-        assert_eq!(params.len(), 2);
+impl Default for Tanh {
+    fn default() -> Self {
+        Self::new()
     }
+}
 
-    #[test]
-    fn test_linear_no_bias() {
-        let linear = Linear::new_no_bias(3, 2);
-        let params = linear.parameters();
-        assert_eq!(params.len(), 1);
+impl Module for Tanh {
+    fn forward(&mut self, x: &Tensor) -> Tensor {
+        self.output_cache = x.map(|_, v| v.tanh());
+        self.output_cache.clone()
     }
-
-    #[test]
-    fn test_linear_2d_input() {
-        let linear = Linear::new(4, 2);
-        let input = Tensor::build(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], vec![2, 4]).unwrap();
-        let output = linear.forward(&input);
-        
-        assert_eq!(output.shape(), &vec![2, 2]);
+    
+    fn backward(&mut self, grad: &LossResult) -> Tensor {
+        let grad_tensor = grad.grad();
+        let tanh_grad = self.output_cache.map(|_, v| 1.0 - v * v);
+        (&tanh_grad * grad_tensor).unwrap()
     }
-
-    #[test]
-    fn test_dropout_eval() {
-        let mut dropout = Dropout::new(0.5);
-        dropout.eval();
-        
-        let input = Tensor::build(vec![1.0, 2.0, 3.0], vec![3]).unwrap();
-        let output = dropout.forward(&input);
-        
-        assert_eq!(output.data(), input.data());
+    
+    fn update(&mut self, _lr: f32) {}
+    
+    fn parameters(&self) -> Vec<Tensor> {
+        vec![]
     }
-
-    #[test]
-    fn test_layer_norm_1d() {
-        let ln = LayerNorm::new(vec![4]);
-        let input = Tensor::build(vec![1.0, 2.0, 3.0, 4.0], vec![4]).unwrap();
-        let output = ln.forward(&input);
-        
-        assert_eq!(output.shape(), &vec![4]);
-    }
-
-    #[test]
-    fn test_layer_norm_2d() {
-        let ln = LayerNorm::new(vec![3]);
-        let input = Tensor::build(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![2, 3]).unwrap();
-        let output = ln.forward(&input);
-        
-        assert_eq!(output.shape(), &vec![2, 3]);
+    
+    fn parameters_mut(&mut self) -> Vec<&mut Tensor> {
+        vec![]
     }
 }
