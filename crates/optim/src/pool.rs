@@ -1,21 +1,19 @@
-use once_cell::sync::Lazy;
 use rayon::prelude::*;
-use rayon::ThreadPoolBuilder;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 
-/// 线程池配置
+pub const PARALLEL_THRESHOLD: usize = 100_000;
+
 #[derive(Debug, Clone)]
 pub struct PoolConfig {
     pub num_threads: Option<usize>,
-    pub thread_name: Option<String>,
-    pub stack_size: Option<usize>,
+    pub thread_name_prefix: Option<String>,
 }
 
 impl Default for PoolConfig {
     fn default() -> Self {
         Self {
             num_threads: None,
-            thread_name: None,
-            stack_size: None,
+            thread_name_prefix: None,
         }
     }
 }
@@ -26,153 +24,100 @@ impl PoolConfig {
         self
     }
 
-    pub fn with_thread_name(mut self, name: impl Into<String>) -> Self {
-        self.thread_name = Some(name.into());
-        self
-    }
-
-    pub fn with_stack_size(mut self, size: usize) -> Self {
-        self.stack_size = Some(size);
+    pub fn with_thread_name_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.thread_name_prefix = Some(prefix.into());
         self
     }
 }
 
-/// 线程池信息
 #[derive(Debug, Clone)]
 pub struct PoolInfo {
     pub num_threads: usize,
-    pub current_threads: usize,
-    pub idle_threads: usize,
 }
 
-/// 线程池trait
-pub trait ThreadPool: Send + Sync {
-    fn execute<F, R>(&self, f: F) -> R
+pub struct GlobalPool;
+
+static GLOBAL_POOL: once_cell::sync::Lazy<ThreadPool> =
+    once_cell::sync::Lazy::new(|| {
+        ThreadPoolBuilder::new()
+            .num_threads(global_config().num_threads.unwrap_or_else(num_cpus::get))
+            .thread_name(|i| {
+                global_config()
+                    .thread_name_prefix
+                    .clone()
+                    .map(|p| format!("{}-{}", p, i))
+                    .unwrap_or_else(|| format!("rayon-{}", i))
+            })
+            .build()
+            .unwrap()
+    });
+
+static CONFIG: once_cell::sync::Lazy<PoolConfig> =
+    once_cell::sync::Lazy::new(|| PoolConfig::default());
+
+pub fn global_config() -> &'static PoolConfig {
+    &CONFIG
+}
+
+impl GlobalPool {
+    pub fn install<OP, R>(op: OP) -> R
     where
-        F: FnOnce() -> R + Send + 'static,
-        R: Send + 'static;
-
-    fn pool_info(&self) -> PoolInfo;
-}
-
-/// Rayon线程池实现
-pub struct RayonPool {
-    inner: rayon::ThreadPool,
-}
-
-impl RayonPool {
-    pub fn new(config: PoolConfig) -> Result<Self, rayon::ThreadPoolBuildError> {
-        let mut builder = ThreadPoolBuilder::new();
-
-        if let Some(num_threads) = config.num_threads {
-            builder = builder.num_threads(num_threads);
-        }
-
-        if let Some(thread_name) = config.thread_name {
-            builder = builder.thread_name(move |i| format!("{}-{}", thread_name, i));
-        }
-
-        if let Some(stack_size) = config.stack_size {
-            builder = builder.stack_size(stack_size);
-        }
-
-        Ok(Self {
-            inner: builder.build()?,
-        })
-    }
-
-    pub fn from_global() -> Self {
-        Self {
-            inner: rayon::ThreadPoolBuilder::new().build().unwrap(),
-        }
-    }
-}
-
-impl ThreadPool for RayonPool {
-    fn execute<F, R>(&self, f: F) -> R
-    where
-        F: FnOnce() -> R + Send + 'static,
-        R: Send + 'static,
-    {
-        self.inner.install(f)
-    }
-
-    fn pool_info(&self) -> PoolInfo {
-        PoolInfo {
-            num_threads: self.inner.current_num_threads(),
-            current_threads: self.inner.current_num_threads(),
-            idle_threads: self.inner.current_num_threads(),
-        }
-    }
-}
-
-/// 全局线程池（单例模式）
-pub struct GlobalThreadPool;
-
-static GLOBAL_POOL: Lazy<RayonPool> = Lazy::new(|| RayonPool::from_global());
-
-impl GlobalThreadPool {
-    /// 执行单个任务
-    pub fn execute<F, R>(f: F) -> R
-    where
-        F: FnOnce() -> R + Send + 'static,
-        R: Send + 'static,
-    {
-        GLOBAL_POOL.inner.install(f)
-    }
-
-    /// 并行处理迭代器
-    pub fn par_iter<T, F, R>(iter: T, f: F) -> Vec<R>
-    where
-        T: IntoParallelIterator,
-        F: Fn(T::Item) -> R + Sync + Send,
+        OP: FnOnce() -> R + Send,
         R: Send,
     {
-        iter.into_par_iter().map(f).collect()
+        GLOBAL_POOL.install(op)
     }
 
-    /// 批量并行处理
-    pub fn par_batches<F, R>(items: Vec<F>, mapper: impl Fn(F) -> R + Sync + Send) -> Vec<R>
-    where
-        F: Send + 'static,
-        R: Send,
-    {
-        items.into_par_iter().map(mapper).collect()
-    }
-
-    /// 获取线程池信息
     pub fn pool_info() -> PoolInfo {
-        GLOBAL_POOL.pool_info()
+        PoolInfo {
+            num_threads: GLOBAL_POOL.current_num_threads(),
+        }
     }
 
-    /// 并行map
-    pub fn par_map<T, U, F>(iter: T, f: F) -> Vec<U>
-    where
-        T: IntoParallelIterator,
-        F: Fn(T::Item) -> U + Sync + Send,
-        U: Send,
-    {
-        iter.into_par_iter().map(f).collect()
+    pub fn current_thread_index() -> Option<usize> {
+        GLOBAL_POOL.current_thread_index()
     }
 
-    /// 并行filter
-    pub fn par_filter<T, P>(iter: T, predicate: P) -> Vec<T::Item>
-    where
-        T: IntoParallelIterator,
-        T::Item: Send,
-        P: Fn(&T::Item) -> bool + Sync + Send,
-    {
-        iter.into_par_iter().filter(predicate).collect()
+    pub fn num_threads() -> usize {
+        GLOBAL_POOL.current_num_threads()
     }
 
-    /// 并行for_each
-    pub fn par_for_each<T, F>(iter: T, f: F)
-    where
-        T: IntoParallelIterator,
-        F: Fn(T::Item) + Sync + Send,
-    {
-        iter.into_par_iter().for_each(f);
+    pub fn available_parallelism() -> usize {
+        rayon::current_num_threads()
     }
+
+    pub fn should_parallelize(total_items: usize) -> bool {
+        total_items >= PARALLEL_THRESHOLD
+    }
+
+    pub fn parallel_chunk_size(total_items: usize) -> usize {
+        let num_threads = Self::num_threads();
+        if total_items <= num_threads {
+            return 1;
+        }
+        (total_items + num_threads - 1) / num_threads
+    }
+
+    pub fn optimal_num_chunks(total_items: usize) -> usize {
+        let num_threads = Self::num_threads();
+        num_threads.min(total_items)
+    }
+}
+
+pub fn par_map<T, R, F>(data: &[T], f: F) -> Vec<R>
+where
+    T: Send + Sync,
+    R: Send,
+    F: Fn(&T) -> R + Send + Sync + Clone + 'static,
+{
+    data.par_iter().map(f).collect()
+}
+
+pub fn par_sum<T>(data: &[T]) -> T
+where
+    T: Send + Sync + std::iter::Sum + Clone + 'static,
+{
+    data.par_iter().cloned().sum()
 }
 
 #[cfg(test)]
@@ -180,30 +125,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_rayon_pool() {
-        let pool = RayonPool::new(PoolConfig::default()).unwrap();
-        let result = pool.execute(|| 42);
+    fn test_global_pool_info() {
+        let info = GlobalPool::pool_info();
+        assert!(info.num_threads > 0);
+    }
+
+    #[test]
+    fn test_install() {
+        let result = GlobalPool::install(|| 42);
         assert_eq!(result, 42);
     }
 
     #[test]
-    fn test_global_pool() {
-        let result = GlobalThreadPool::execute(|| 10);
-        assert_eq!(result, 10);
+    fn test_par_map() {
+        let data = vec![1, 2, 3, 4, 5];
+        let result: Vec<i32> = par_map(&data, |&x| x * 2);
+        assert_eq!(result, vec![2, 4, 6, 8, 10]);
     }
 
     #[test]
-    fn test_par_iter() {
-        let data: Vec<i32> = (0..100).collect();
-        let squared = GlobalThreadPool::par_iter(&data, |x| x * x);
-        assert_eq!(squared.len(), 100);
-        assert_eq!(squared[50], 2500);
+    fn test_par_sum() {
+        let data = vec![1, 2, 3, 4, 5];
+        let result: i32 = par_sum(&data);
+        assert_eq!(result, 15);
     }
 
     #[test]
-    fn test_par_filter() {
-        let data: Vec<i32> = (0..20).collect();
-        let evens = GlobalThreadPool::par_filter(&data, |&x| x % 2 == 0);
-        assert_eq!(evens.len(), 10);
+    fn test_parallel_chunk_size() {
+        let threads = GlobalPool::num_threads();
+        assert!(GlobalPool::parallel_chunk_size(threads - 1) >= 1);
+        assert!(GlobalPool::parallel_chunk_size(threads * 2) >= 2);
+    }
+
+    #[test]
+    fn test_optimal_num_chunks() {
+        let threads = GlobalPool::num_threads();
+        assert_eq!(GlobalPool::optimal_num_chunks(2), 2);
+        assert_eq!(GlobalPool::optimal_num_chunks(threads), threads);
+        assert!(GlobalPool::optimal_num_chunks(threads + 10) <= threads);
     }
 }

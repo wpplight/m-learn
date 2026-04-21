@@ -3,6 +3,7 @@ pub enum TensorError {
     InvalidShape,
     IncompatibleShapes,
     IndexError { dim: usize, max: usize },
+    SliceError(String),
 }
 
 impl std::fmt::Display for TensorError {
@@ -13,6 +14,7 @@ impl std::fmt::Display for TensorError {
             TensorError::IndexError { dim, max } => {
                 write!(f, "Index {} out of bounds (max: {})", dim, max)
             }
+            TensorError::SliceError(msg) => write!(f, "Slice error: {}", msg),
         }
     }
 }

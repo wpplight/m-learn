@@ -46,6 +46,7 @@ pub struct PlotConfig {
     pub y_range: Option<(f32, f32)>,
     pub x_ticks: Option<usize>,
     pub y_ticks: Option<usize>,
+    pub dot: bool,
     pub svg: bool,
     pub show_window: bool,
     pub export_config: Option<ExportConfig>,
@@ -65,6 +66,7 @@ impl Default for PlotConfig {
             y_range: None,
             x_ticks: None,
             y_ticks: None,
+            dot: false,
             svg: false,
             show_window: true,
             export_config: None,
@@ -125,6 +127,11 @@ impl PlotConfig {
 
     pub fn y_ticks(mut self, count: usize) -> Self {
         self.y_ticks = Some(count);
+        self
+    }
+
+    pub fn dot(mut self, enable: bool) -> Self {
+        self.dot = enable;
         self
     }
 
@@ -199,13 +206,27 @@ pub fn plot(config: &PlotConfig, x: &Tensor, y: &Tensor) -> Result<(), Box<dyn s
                 .first()
                 .cloned()
                 .unwrap_or_else(|| "Series".to_string());
-            chart
-                .draw_series(LineSeries::new(
-                    x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
-                    &BLUE,
-                ))?
-                .label(label)
-                .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], &BLUE));
+
+            if config.dot {
+                chart.draw_series(
+                    x_data
+                        .iter()
+                        .zip(y_data.iter())
+                        .map(|(&x, &y)| Circle::new((x, y), 5, BLUE.filled())),
+                )?;
+                chart
+                    .configure_series_labels()
+                    .background_style(&WHITE)
+                    .border_style(&BLACK)
+                    .draw()?;
+            } else {
+                chart
+                    .draw_series(LineSeries::new(
+                        x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
+                        &BLUE,
+                        ))?
+                        .label(label);
+                }
 
             chart
                 .configure_series_labels()
@@ -261,13 +282,28 @@ pub fn plot(config: &PlotConfig, x: &Tensor, y: &Tensor) -> Result<(), Box<dyn s
             .first()
             .cloned()
             .unwrap_or_else(|| "Series".to_string());
-        chart
-            .draw_series(LineSeries::new(
-                x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
-                &BLUE,
-            ))?
-            .label(label)
-            .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], &BLUE));
+
+        if config.dot {
+            let fill_style = BLUE.filled();
+            chart.draw_series(
+                x_data
+                    .iter()
+                    .zip(y_data.iter())
+                    .map(|(&x, &y)| Circle::new((x, y), 5, fill_style.clone())),
+            )?;
+            chart
+                .configure_series_labels()
+                .background_style(&WHITE)
+                .border_style(&BLACK)
+                .draw()?;
+        } else {
+            chart
+                .draw_series(LineSeries::new(
+                    x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
+                    &BLUE,
+                ))?
+                .label(label);
+        }
 
         chart
             .configure_series_labels()
@@ -348,16 +384,30 @@ pub fn plot_series(
                 let color = colors[idx % colors.len()];
                 let label = config
                     .legends
-                    .get(idx)
+                    .first()
                     .cloned()
-                    .unwrap_or_else(|| format!("Series {}", idx + 1));
-                chart
-                    .draw_series(LineSeries::new(
-                        x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
-                        color,
-                    ))?
-                    .label(label)
-                    .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], color));
+                    .unwrap_or_else(|| "Series".to_string());
+
+                if config.dot {
+                    chart.draw_series(
+                        x_data
+                            .iter()
+                            .zip(y_data.iter())
+                            .map(|(&x, &y)| Circle::new((x, y), 5, color.filled())),
+                    )?;
+                    chart
+                        .configure_series_labels()
+                        .background_style(&WHITE)
+                        .border_style(&BLACK)
+                        .draw()?;
+                } else {
+                    chart
+                        .draw_series(LineSeries::new(
+                            x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
+                            &BLUE,
+                        ))?
+                        .label(label);
+                }
             }
 
             chart
@@ -410,20 +460,27 @@ pub fn plot_series(
         mesh.draw()?;
 
         for (idx, y_data) in y_data_vec.iter().enumerate() {
-            let color = colors[idx % colors.len()];
-            let label = config
-                .legends
-                .get(idx)
-                .cloned()
-                .unwrap_or_else(|| format!("Series {}", idx + 1));
-            chart
-                .draw_series(LineSeries::new(
-                    x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
-                    color,
-                ))?
-                .label(label)
-                .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], color));
-        }
+                let color = colors[idx % colors.len()];
+                let label = config
+                    .legends
+                    .get(idx)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Series {}", idx + 1));
+
+                if config.dot {
+                    let fill_style = color.filled();
+                    chart.draw_series(x_data.iter().zip(y_data.iter()).map(|(&x, &y)| {
+                        Circle::new((x, y), 5, fill_style.clone())
+                    }))?;
+                } else {
+                    chart
+                        .draw_series(LineSeries::new(
+                            x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
+                            color,
+                        ))?
+                        .label(label);
+                }
+            }
 
         chart
             .configure_series_labels()
@@ -522,20 +579,27 @@ pub fn plot_pairs(
             }
             mesh.draw()?;
 
-            for (idx, (x_data, y_data)) in x_data_vec.iter().zip(y_data_vec.iter()).enumerate() {
+        for (idx, (x_data, y_data)) in x_data_vec.iter().zip(y_data_vec.iter()).enumerate() {
                 let color = colors[idx % colors.len()];
                 let label = config
                     .legends
                     .get(idx)
                     .cloned()
                     .unwrap_or_else(|| format!("Pair {}", idx + 1));
-                chart
-                    .draw_series(LineSeries::new(
-                        x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
-                        color,
-                    ))?
-                    .label(label)
-                    .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], color));
+
+                if config.dot {
+                    let fill_style = color.filled();
+                    chart.draw_series(x_data.iter().zip(y_data.iter()).map(|(&x, &y)| {
+                        Circle::new((x, y), 5, fill_style.clone())
+                    }))?;
+                } else {
+                    chart
+                        .draw_series(LineSeries::new(
+                            x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
+                            color,
+                        ))?
+                        .label(label);
+                }
             }
 
             chart
@@ -594,13 +658,23 @@ pub fn plot_pairs(
                 .get(idx)
                 .cloned()
                 .unwrap_or_else(|| format!("Pair {}", idx + 1));
-            chart
-                .draw_series(LineSeries::new(
-                    x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
-                    color,
-                ))?
-                .label(label)
-                .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], color));
+
+            if config.dot {
+                let fill_style = color.filled();
+                chart.draw_series(
+                    x_data
+                        .iter()
+                        .zip(y_data.iter())
+                        .map(|(&x, &y)| Circle::new((x, y), 5, fill_style.clone())),
+                )?;
+            } else {
+                chart
+                    .draw_series(LineSeries::new(
+                        x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
+                        color,
+                    ))?
+                    .label(label);
+            }
         }
 
         chart
@@ -677,8 +751,7 @@ pub fn export(
             &BLUE,
         ))?
         .label(label)
-        .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], &BLUE));
-
+        .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], BLUE));
     chart
         .configure_series_labels()
         .background_style(&WHITE)
@@ -751,21 +824,31 @@ pub fn export_series(
     mesh.draw()?;
 
     let colors = [BLUE, RED, GREEN, CYAN, MAGENTA, YELLOW];
-    for (idx, y_data) in y_data_vec.iter().enumerate() {
-        let color = colors[idx % colors.len()];
-        let label = config
-            .legends
-            .get(idx)
-            .cloned()
-            .unwrap_or_else(|| format!("Series {}", idx + 1));
-        chart
-            .draw_series(LineSeries::new(
-                x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
-                color,
-            ))?
-            .label(label)
-            .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], color));
-    }
+            for (idx, y_data) in y_data_vec.iter().enumerate() {
+                let color = colors[idx % colors.len()];
+                let label = config
+                    .legends
+                    .get(idx)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Series {}", idx + 1));
+
+                if config.dot {
+                    let fill_style = color.filled();
+                    chart.draw_series(
+                        x_data
+                            .iter()
+                            .zip(y_data.iter())
+                            .map(|(&x, &y)| Circle::new((x, y), 5, fill_style.clone())),
+                    )?;
+                } else {
+                    chart
+                        .draw_series(LineSeries::new(
+                            x_data.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
+                            color,
+                        ))?
+                        .label(label);
+                }
+            }
 
     chart
         .configure_series_labels()
@@ -843,13 +926,23 @@ pub fn export_series_array(
             .get(idx)
             .cloned()
             .unwrap_or_else(|| format!("Series {}", idx + 1));
-        chart
-            .draw_series(LineSeries::new(
-                x.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
-                color,
-            ))?
-            .label(label)
-            .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], color));
+
+        if config.dot {
+            let fill_style = color.filled();
+            chart.draw_series(
+                x.iter()
+                    .zip(y_data.iter())
+                    .map(|(&x_val, &y_val)| Circle::new((x_val, y_val), 5, fill_style.clone())),
+            )?;
+        } else {
+            chart
+                .draw_series(LineSeries::new(
+                    x.iter().zip(y_data.iter()).map(|(&x_val, &y_val)| (x_val, y_val)),
+                    color,
+                ))?
+                .label(label)
+                .legend(|(x_leg, y_leg)| PathElement::new(vec![(x_leg, y_leg), (x_leg + 10, y_leg)], BLUE));
+        }
     }
 
     chart
@@ -922,8 +1015,7 @@ pub fn plot_array(
                 x.iter().zip(y.iter()).map(|(&x, &y)| (x, y)),
                 &BLUE,
             ))?
-            .label(label)
-            .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], &BLUE));
+            .label(label);
 
         chart
             .configure_series_labels()
@@ -1007,11 +1099,11 @@ pub fn plot_series_array(
                 .unwrap_or_else(|| format!("Series {}", idx + 1));
             chart
                 .draw_series(LineSeries::new(
-                    x.iter().zip(y_data.iter()).map(|(&x, &y)| (x, y)),
+                    x.iter().zip(y_data.iter()).map(|(&x_val, &y_val)| (x_val, y_val)),
                     color,
                 ))?
                 .label(label)
-                .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 10, y)], color));
+                .legend(|(x_leg, y_leg)| PathElement::new(vec![(x_leg, y_leg), (x_leg + 10, y_leg)], BLUE));
         }
 
         chart
