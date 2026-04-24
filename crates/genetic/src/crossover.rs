@@ -70,6 +70,7 @@ pub fn arithmetic_crossover(alpha: f32) -> CrossoverFn {
     })
 }
 
+#[allow(dead_code)]
 pub fn uniform_crossover(p_swap: f32) -> CrossoverFn {
     Box::new(move |p1, p2| {
         let mut c1 = Vec::with_capacity(p1.len());

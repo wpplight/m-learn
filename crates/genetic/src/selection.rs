@@ -62,6 +62,7 @@ pub fn roulette_selection() -> SelectionFn {
     })
 }
 
+#[allow(dead_code)]
 pub fn rank_selection() -> SelectionFn {
     Box::new(|fitness, num_to_select| {
         let pop_size = fitness.len();

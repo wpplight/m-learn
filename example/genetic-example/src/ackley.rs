@@ -28,8 +28,8 @@ pub fn run() {
     };
     
     let mut ga = GeneticAlgorithm::new(1, fitness_fn)
-        .population_size(200)
-        .tournament_size(5)
+        .population_size(2000)
+        .tournament_size(20)
         .crossover(sbx_crossover(15.0))
         .set_mutation(0.01, mutation::uniform_mutation(-5.12, 5.12))
         .uniform_bounds(-5.12, 5.12)
@@ -66,7 +66,7 @@ pub fn run() {
             global_best_x = current_best[0];
         }
         
-        if i % 50 == 0 || i == max_gens - 1 {
+        if i % 10 == 0 || i == max_gens - 1 {
             println!(
                 "Gen {:4}: 当前最小 = {:10.6}, 历史最小 = {:10.6}, x = {:8.4}",
                 i,
@@ -74,11 +74,9 @@ pub fn run() {
                 global_best,
                 global_best_x
             );
-            
-            if i > 0 {
-                history.push((i as f32, current_val));
-            }
         }
+        
+        history.push((i as f32, current_val));
     }
     
     println!();
@@ -98,6 +96,16 @@ pub fn run() {
         
         let shape = vec![history.len(), 2];
         
+        let min_fitness = history.iter().map(|(_, f)| *f).fold(f32::INFINITY, f32::min);
+        let max_fitness = history.iter().map(|(_, f)| *f).fold(f32::NEG_INFINITY, f32::max);
+        
+        let (y_min, y_max) = if max_fitness - min_fitness < 0.0001 {
+            let center = (max_fitness + min_fitness) / 2.0;
+            (center - 0.001, center + 0.001)
+        } else {
+            (min_fitness, max_fitness)
+        };
+        
         match Tensor::build(points, shape) {
             Ok(tensor_points) => {
                 match draw::plot(
@@ -105,6 +113,7 @@ pub fn run() {
                         .title("遗传算法收敛曲线 (Ackley函数)")
                         .xlabel("Generation")
                         .ylabel("Function Value")
+                        .y_range(y_min, y_max)
                         .show_window(false)
                         .export("output/genetic/ackley/convergence.svg"),
                     &[&tensor_points],

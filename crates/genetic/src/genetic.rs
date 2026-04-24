@@ -177,7 +177,7 @@ impl GeneticAlgorithm {
     pub fn step(&mut self) {
         self.fitness_cache = self.evaluate_all_parallel();
         
-        let mut new_population: Vec<f32>;
+        let new_population: Vec<f32>;
         
         if self.elite_protect {
             let best_idx = self.fitness_cache.iter()

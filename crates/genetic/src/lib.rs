@@ -8,11 +8,13 @@ pub use crossover::{
     two_point_crossover, 
     sbx_crossover, 
     arithmetic_crossover,
+    uniform_crossover,
     CrossoverFn,
 };
 pub use selection::{
     tournament_selection, 
     roulette_selection,
+    rank_selection,
     SelectionFn,
 };
 

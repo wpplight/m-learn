@@ -36,7 +36,6 @@ pub fn run() {
     let mut best_ever_fitness = ga.best_fitness();
     
     let mut history = Vec::new();
-    let mut current_best_val = 0.0f32;
     let mut global_best = 0.0f32;
     let mut global_best_x = 0.0f32;
     let mut global_best_y = 0.0f32;
@@ -58,27 +57,24 @@ pub fn run() {
             best_ever_fitness = current_fitness;
         }
         
-        current_best_val = current_fitness;
-        if current_best_val > global_best {
-            global_best = current_best_val;
+        if current_fitness > global_best {
+            global_best = current_fitness;
             global_best_x = current_best[0];
             global_best_y = current_best[1];
         }
         
-        if i % 50 == 0 || i == max_gens - 1 {
+        if i % 10 == 0 || i == max_gens - 1 {
             println!(
                 "Gen {:4}: 当前最大 = {:10.6}, 历史最大 = {:10.6}, x = {:8.2}, y = {:8.2}",
                 i,
-                current_best_val,
+                current_fitness,
                 global_best,
                 global_best_x,
                 global_best_y
             );
-            
-            if i > 0 {
-                history.push((i as f32, current_best_val));
-            }
         }
+        
+        history.push((i as f32, current_fitness));
     }
     
     println!();
@@ -98,6 +94,16 @@ pub fn run() {
         
         let shape = vec![history.len(), 2];
         
+        let min_fitness = history.iter().map(|(_, f)| *f).fold(f32::INFINITY, f32::min);
+        let max_fitness = history.iter().map(|(_, f)| *f).fold(f32::NEG_INFINITY, f32::max);
+        
+        let (y_min, y_max) = if max_fitness - min_fitness < 0.0001 {
+            let center = (max_fitness + min_fitness) / 2.0;
+            (center - 0.001, center + 0.001)
+        } else {
+            (min_fitness, max_fitness)
+        };
+        
         match Tensor::build(points, shape) {
             Ok(tensor_points) => {
                 match draw::plot(
@@ -105,6 +111,7 @@ pub fn run() {
                         .title("遗传算法收敛曲线 (Rastrigin变体)")
                         .xlabel("Generation")
                         .ylabel("Function Value")
+                        .y_range(y_min, y_max)
                         .show_window(false)
                         .export("output/genetic/rastrigin_variant/convergence.svg"),
                     &[&tensor_points],
