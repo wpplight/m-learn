@@ -1,17 +1,16 @@
 # M-Learn - Machine Learning Library in Rust
 
-A modular Rust library for machine learning with tensor operations, neural networks, parallel computation, and visualization.
+A modular Rust library for machine learning with tensor operations, neural networks, genetic algorithms, parallel computation, and visualization.
 
 ## 🚀 Quick Start
 
-### Neural Network Training (One-Click Training)
+### Neural Network Training
 
 ```rust
 use nn::{Sequential, Linear, ReLU, Loss, Module};
 use tensor::Tensor;
 
 fn main() {
-    // Create model
     let mut model = Sequential::new();
     model.add(Linear::new(1, 64));
     model.add(ReLU::new());
@@ -19,10 +18,8 @@ fn main() {
     model.add(ReLU::new());
     model.add(Linear::new(64, 1));
 
-    // Create loss function
     let mut loss_fn = Loss::mse();
 
-    // Training loop
     for epoch in 0..1000 {
         let input = Tensor::build(vec![x], vec![1, 1]).unwrap();
         let target = Tensor::build(vec![y], vec![1, 1]).unwrap();
@@ -30,14 +27,33 @@ fn main() {
         let pred = model.forward(&input);
         let loss_result = loss_fn.criterion(&pred, &target);
         model.backward(&loss_result);
-        model.update(0.001); // learning rate
+        model.update(0.001);
     }
 }
 ```
 
-Run example:
-```bash
-cargo run -p nn-example
+### Genetic Algorithm Optimization
+
+```rust
+use genetic::{GeneticAlgorithm, sbx_crossover, mutation};
+
+let fitness_fn = |genes: &[f32]| {
+    let x = genes[0];
+    let y = genes[1];
+    -(x*x + y*y)  // minimize
+};
+
+let mut ga = GeneticAlgorithm::new(2, fitness_fn)
+    .population_size(200)
+    .crossover(sbx_crossover(15.0))
+    .set_mutation(0.01, mutation::uniform_mutation(-50.0, 50.0))
+    .randomize();
+
+for _ in 0..500 {
+    ga.step();
+}
+
+let best = ga.best_chromosome();
 ```
 
 ## 📦 Project Structure
@@ -47,22 +63,25 @@ m-learn/
 ├── crates/
 │   ├── tensor/       # Tensor operations and data structures
 │   ├── optim/       # Global thread pool and parallel execution
-│   ├── draw/        # Plotting and visualization
+│   ├── draw/        # Plotting and visualization (2D/3D)
 │   ├── formula/     # Mathematical formulas (distributions, etc.)
-│   └── nn/          # Neural network layers and training
+│   ├── nn/          # Neural network layers and training
+│   └── genetic/     # Genetic algorithm optimization
 ├── example/
 │   ├── tensor-example/           # Tensor usage examples
 │   ├── draw-example/             # Plotting examples
-│   ├── formula-draw-example/      # Formula + Tensor + Plot examples
-│   └── nn-example/              # Neural network training examples
-└── learn/                       # Learning examples
+│   ├── formula-draw-example/     # Formula + Tensor + Plot examples
+│   ├── regression-example/       # Regression analysis examples
+│   ├── genetic-example/          # Genetic algorithm examples
+│   └── ackley-example/          # Ackley function optimization
+└── docs/                       # Design documents
 ```
 
 ## 🧠 Neural Network (nn crate)
 
 ### Architecture Design
 
-The neural network crate implements a PyTorch-like API with:
+The neural network crate implements a PyTorch-like API:
 
 **1. Module Trait** - Unified interface for all neural network components
 ```rust
@@ -71,7 +90,6 @@ pub trait Module: Send + Sync {
     fn backward(&mut self, grad: &LossResult) -> Tensor;
     fn update(&mut self, lr: f32);
     fn parameters(&self) -> Vec<Tensor>;
-    fn parameters_mut(&mut self) -> Vec<&mut Tensor>;
 }
 ```
 
@@ -92,67 +110,99 @@ pub trait Module: Send + Sync {
 use nn::{Sequential, Linear, Tanh, Loss, Module};
 use tensor::Tensor;
 
-fn main() {
-    let mut model = Sequential::new();
-    model.add(Linear::new(1, 16));
-    model.add(Tanh::new());
-    model.add(Linear::new(16, 1));
+let mut model = Sequential::new();
+model.add(Linear::new(1, 16));
+model.add(Tanh::new());
+model.add(Linear::new(16, 1));
 
-    let mut loss_fn = Loss::mse();
+let mut loss_fn = Loss::mse();
 
-    for epoch in 0..500 {
-        let x = (epoch as f32) * 0.01;
-        let y = x.sin();
+for epoch in 0..500 {
+    let x = (epoch as f32) * 0.01;
+    let y = x.sin();
 
-        let input = Tensor::build(vec![x], vec![1, 1]).unwrap();
-        let target = Tensor::build(vec![y], vec![1, 1]).unwrap();
+    let input = Tensor::build(vec![x], vec![1, 1]).unwrap();
+    let target = Tensor::build(vec![y], vec![1, 1]).unwrap();
 
-        let pred = model.forward(&input);
-        let loss_result = loss_fn.criterion(&pred, &target);
-        model.backward(&loss_result);
-        model.update(0.01);
-    }
+    let pred = model.forward(&input);
+    let loss_result = loss_fn.criterion(&pred, &target);
+    model.backward(&loss_result);
+    model.update(0.01);
 }
 ```
 
-### Training API Design
+## 🧬 Genetic Algorithm (genetic crate)
 
-**LossFunction Trait**
+### Purpose
+
+A lightweight, configurable genetic algorithm library designed for real-valued optimization problems.
+
+### Key Features
+
+**Crossover Operators**:
+- `single_point_crossover` - Single-point crossover
+- `two_point_crossover` - Two-point crossover
+- `sbx_crossover(eta)` - SBX crossover (recommended for real optimization)
+- `arithmetic_crossover(alpha)` - Arithmetic crossover
+
+**Mutation Operators**:
+- `uniform_mutation(min, max)` - Uniform mutation
+- `gaussian_mutation(sigma)` - Gaussian mutation
+- `polynomial_mutation(eta, min, max)` - Polynomial mutation
+
+**Selection Operators**:
+- `tournament_selection(k)` - Tournament selection
+- `roulette_selection()` - Roulette wheel selection
+
+**Special Mechanisms**:
+- Elite protection: Best chromosomes always preserved
+- Gene bounds: Constrain genes to specified ranges
+- Optional mutation: Increase population diversity
+
+### API Example
+
 ```rust
-pub trait LossFunction: Send + Sync {
-    fn criterion(&mut self, pred: &Tensor, target: &Tensor) -> LossResult;
+use genetic::{GeneticAlgorithm, sbx_crossover, mutation};
+
+// Create and configure genetic algorithm
+let mut ga = GeneticAlgorithm::new(2, fitness_fn)
+    .population_size(200)
+    .tournament_size(5)
+    .crossover(sbx_crossover(15.0))
+    .set_mutation(0.01, mutation::uniform_mutation(-50.0, 50.0))
+    .uniform_bounds(-50.0, 50.0)
+    .elite_protect(true)
+    .randomize();
+
+// Run optimization
+for _ in 0..500 {
+    ga.step();
+}
+
+let best = ga.best_chromosome();
+let best_fitness = ga.best_fitness();
+```
+
+### Benchmark Functions
+
+**Rastrigin Variant** (maximize):
+```rust
+fn objective(x: f32, y: f32) -> f32 {
+    let r2 = x * x + y * y;
+    let r = r2.sqrt();
+    0.5 - (r - 0.5).sin() / (1.0 + 0.001 * r2).powi(2)
 }
 ```
 
-**LossResult Structure**
+**Ackley Function** (minimize):
 ```rust
-pub struct LossResult {
-    pub loss: f32,      // Loss value
-    grad: Tensor,      // Gradient for backpropagation
+fn ackley(x: f32) -> f32 {
+    let pi = std::f32::consts::PI;
+    x * x - 10.0 * (2.0 * pi * x).cos() + 10.0
 }
 ```
 
-**Example: Computing Loss and Backpropagation**
-```rust
-// Single forward + loss computation
-let loss_result = loss_fn.criterion(&pred, &target);
-
-// Access loss value
-let loss = loss_result.loss;
-
-// Backpropagation (receives LossResult directly)
-model.backward(&loss_result);
-```
-
-### Design Principles
-
-1. **Unified Interface**: All layers implement the `Module` trait
-2. **Automatic Backpropagation**: Gradients computed automatically
-3. **Clean Separation**: Loss computation and backpropagation are separate
-4. **Type Safety**: Strong typing with Rust's ownership system
-5. **PyTorch-like API**: Familiar interface for machine learning practitioners
-
-## 🔢 Tensor (`crates/tensor/`)
+## 🔢 Tensor (tensor crate)
 
 **Purpose**: Multi-dimensional array operations for ML and scientific computing
 
@@ -164,9 +214,7 @@ model.backward(&loss_result);
 - Element-wise mapping with position awareness (`map()`)
 - Utility functions (zeros, arange, rand, randn, sum, reshape, display)
 
-**Documentation**: [crates/tensor/README.md](crates/tensor/README.md)
-
-## ⚡ Optim (`crates/optim/`)
+## ⚡ Optim (optim crate)
 
 **Purpose**: High-performance parallel execution with thread pool management
 
@@ -175,44 +223,36 @@ model.backward(&loss_result);
 - Parallel iterator operations (par_iter, par_iter_mut)
 - Batch processing (par_batches)
 - Task execution (execute)
-- Thread pool information (pool_info)
 
 **Performance**: Automatic speedup (3-5x) for operations on >=100,000 elements
 
-**Documentation**: [crates/optim/README.md](crates/optim/README.md)
-
-## 📊 Draw (`crates/draw/`)
+## 📊 Draw (draw crate)
 
 **Purpose**: Tensor data visualization and plotting
 
 **Key Features:**
-- SVG export (scalable vector graphics)
+- SVG export (2D charts)
+- PNG export (3D charts)
 - Interactive window display (minifb)
-- Single series plotting
-- Multiple series plotting (same X, multiple Y)
-- Multiple (X, Y) pairs plotting
+- 2D line plotting
+- 3D surface and point cloud plotting
 - Configurable: titles, labels, ranges, ticks, colors
 
-**Example: Plotting Training Results**
+**Example: Plotting Convergence Curve**
 ```rust
-use draw::{plot_series_array, PlotConfig, ExportConfig, ImageType};
-
-let config = PlotConfig {
-    title: "Training Results".to_string(),
-    legends: vec!["Ground Truth".to_string(), "Prediction".to_string()],
-    export_config: Some(ExportConfig {
-        filepath: "output/result.svg".to_string(),
-        image_type: ImageType::Svg,
-    }),
-    ..Default::default()
-};
-
-plot_series_array(&config, &x_values, vec![&y_true, &y_pred])?;
+draw::plot(
+    &draw::PlotConfig::new()
+        .title("Genetic Algorithm Convergence")
+        .xlabel("Generation")
+        .ylabel("Fitness")
+        .show_window(false)
+        .export("output/genetic/convergence.svg"),
+    &[&tensor_points],
+    &["Maximum"]
+)?;
 ```
 
-**Documentation**: [crates/draw/README.md](crates/draw/README.md)
-
-## 📐 Formula (`crates/formula/`)
+## 📐 Formula (formula crate)
 
 **Purpose**: Mathematical functions for data analysis and ML
 
@@ -220,17 +260,6 @@ plot_series_array(&config, &x_values, vec![&y_true, &y_pred])?;
 - Normal distribution (probability density function)
 - Extensible design for adding new formulas
 - f32 precision with IEEE 754 compliance
-- Seamless integration with tensor operations
-
-**Current Functions:**
-- `normal_distribution(x, mu, sigma)` - Standard normal distribution PDF
-
-**Mathematical Formula:**
-```
-f(x) = (1 / (σ * √(2π))) * e^(-0.5 * ((x - μ) / σ)^2)
-```
-
-**Documentation**: [crates/formula/README.md](crates/formula/README.md)
 
 ---
 
@@ -240,7 +269,7 @@ f(x) = (1 / (σ * √(2π))) * e^(-0.5 * ((x - μ) / σ)^2)
 
 ```bash
 # Build all crates
-cargo build
+cargo build --workspace
 
 # Run tests
 cargo test
@@ -249,181 +278,19 @@ cargo test
 cargo run -p tensor-example
 cargo run -p draw-example
 cargo run -p nn-example
+cargo run -p genetic-example
+cargo run -p regression-example
 ```
 
 ### Dependencies
 
 The project uses these key dependencies:
 - **rayon**: Parallel iterator library
-- **plotters**: Chart rendering
+- **plotters**: 2D chart rendering
+- **polyscope-rs**: 3D visualization
 - **minifb**: Window display
 - **dejavu**: Font rendering
 - **once_cell**: Lazy static initialization
 - **num_cpus**: CPU core detection
 
 All dependencies are in `Cargo.lock`.
-
----
-
-## 💡 Quick Examples
-
-### Tensor Operations
-
-```rust
-use tensor::{tensor, Tensor};
-
-// Create and compute
-let x = tensor!([1.0, 2.0, 3.0]);
-let y = x + 1.0;           // [2.0, 3.0, 4.0]
-let squared = x.pow(2.0);  // [1.0, 4.0, 9.0]
-
-// Indexing
-let t = tensor!([[1.0, 2.0], [3.0, 4.0]]);
-let val = t[[0, 1]];  // = 2.0
-
-// Element-wise mapping
-let doubled = x.map(|_indices, v| v * 2.0);
-```
-
-### Mathematical Formulas
-
-```rust
-use tensor::Tensor;
-use formula;
-
-let x = tensor!([-2.0, -1.0, 0.0, 1.0, 2.0])?;
-let pdf = x.map(|_indices, x_val| {
-    formula::normal_distribution(x_val, 0.0, 1.0)
-});
-```
-
-### Plotting
-
-```rust
-use tensor::Tensor;
-use draw::{plot, PlotConfig, ImageType};
-
-let x = tensor!([0.0, 1.0, 2.0, 3.0]);
-let y = x * 2.0;
-
-let config = PlotConfig::new()
-    .title("Linear Growth")
-    .xlabel("Time")
-    .ylabel("Value")
-    .export("output/plot.svg", ImageType::Svg);
-
-plot(&config, &x, &y)?;
-```
-
-### Formula + Tensor + Plot
-
-```rust
-use tensor::Tensor;
-use draw::{plot, PlotConfig, ImageType};
-use formula;
-
-let x = tensor!([-5.0, -4.9, ..., 5.0])?;
-let y = x.map(|_indices, x_val| {
-    formula::normal_distribution(x_val, 0.0, 1.0)
-});
-
-let config = PlotConfig::new()
-    .title("Normal Distribution N(0, 1)")
-    .export("output/normal.svg", ImageType::Svg);
-
-plot(&config, &x, &y)?;
-```
-
-### Neural Network Training
-
-```rust
-use nn::{Sequential, Linear, ReLU, Loss, Module};
-use tensor::Tensor;
-
-// Fit y = x^2
-let mut model = Sequential::new();
-model.add(Linear::new(1, 64));
-model.add(ReLU::new());
-model.add(Linear::new(64, 64));
-model.add(ReLU::new());
-model.add(Linear::new(64, 1));
-
-let mut loss_fn = Loss::mse();
-
-for epoch in 0..5000 {
-    let x = (epoch as f32) * 0.01;
-    let y = x * x;
-
-    let input = Tensor::build(vec![x], vec![1, 1]).unwrap();
-    let target = Tensor::build(vec![y], vec![1, 1]).unwrap();
-
-    let pred = model.forward(&input);
-    let loss_result = loss_fn.criterion(&pred, &target);
-    model.backward(&loss_result);
-    model.update(0.0001);
-}
-```
-
----
-
-## ⚙️ Performance Characteristics
-
-- **Automatic parallelization**: Tensor operations use thread pool for >=100,000 elements
-- **Thread pool**: Uses all available CPU cores
-- **Speedup**: Typically 3-5x for CPU-bound operations on large datasets
-- **Overhead**: Small operations (<100,000 elements) run serially to avoid thread creation cost
-- **Neural Network Training**: ~0.45ms per iteration (forward + backward + update)
-
----
-
-## 🎯 Design Principles
-
-### Neural Network Architecture
-
-1. **Modular Design**: Each layer implements the `Module` trait
-2. **Automatic Differentiation**: Gradients computed automatically during backpropagation
-3. **Sequential Container**: Easy layer stacking with `Sequential::new()`
-4. **Loss Functions**: Standardized `LossFunction` trait with `criterion()` method
-5. **Result Objects**: `LossResult` encapsulates loss value and gradients
-
-### Key Features
-
-- **PyTorch-like API**: Familiar interface for ML practitioners
-- **Type Safety**: Rust's ownership system prevents errors
-- **Performance**: Efficient parallel execution via Rayon
-- **Visualization**: Built-in plotting for results
-- **Extensible**: Easy to add new layers and loss functions
-
----
-
-## 📚 Development
-
-### Adding New Features
-
-1. **Tensor crate**: Add new operations, index types, slicing variants
-2. **Optim crate**: Add new parallel patterns, task schedulers
-3. **Draw crate**: Add new plot types, export formats, styling options
-4. **Formula crate**: Add new distributions, statistical functions
-5. **NN crate**: Add new layers (Conv2d, LSTM, etc.), optimizers (Adam, SGD), loss functions
-
-### Code Style
-
-- Use clippy for additional linting
-- Format code with `cargo fmt`
-- Add tests for new functionality
-- Update documentation
-
----
-
-## 📄 License
-
-MIT License - See individual crate LICENSE files for details
-
----
-
-## 🔗 Resources
-
-- [Rust](https://www.rust-lang.org/)
-- [Rayon Documentation](https://docs.rs/rayon/rayon/)
-- [Plotters Documentation](https://plotters-rs.github.io/)
-- [PyTorch](https://pytorch.org/) - Reference for neural network API design
