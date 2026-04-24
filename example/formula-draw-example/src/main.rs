@@ -1,6 +1,6 @@
-use draw::{plot, ImageType, PlotConfig};
+use draw::PlotConfig;
 use formula;
-use tensor::{tensor, Tensor};
+use tensor::Tensor;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("=== Formula + Map + Draw Example ===\n");
@@ -30,6 +30,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("   Peak value at x=0: {:.6}", y_tensor.data()[50]);
 
     println!("\n3. Plot normal distribution curve");
+    let n = x_tensor.data().len();
+    let mut points = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        points.push(x_tensor.data()[i]);
+        points.push(y_tensor.data()[i]);
+    }
+    let points_tensor = Tensor::build(points, vec![n, 2])?;
+
     let config = PlotConfig::new()
         .title("Normal Distribution N(0, 1)")
         .xlabel("x")
@@ -38,11 +46,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .y_range(0.0, 0.45)
         .x_ticks(11)
         .y_ticks(6)
-        .legends(vec!["f(x) = N(0,1)".to_string()])
         .show_window(true)
-        .export("output/normal_distribution.svg", ImageType::Svg);
+        .export("output/normal_distribution.svg");
 
-    plot(&config, &x_tensor, &y_tensor)?;
+    draw::plot(&config, &[&points_tensor], &["f(x) = N(0,1)"])?;
     println!("   Saved to: output/normal_distribution.svg");
 
     println!("\n=== Example completed ===");

@@ -5,12 +5,12 @@ members = ["crates/optim",
     "crates/draw",
     "crates/formula",
     "crates/nn",
+    "crates/genetic",
     "example/tensor-example",
     "example/draw-example",
     "example/formula-draw-example",
-    "example/normal-example",
-    "example/nn-example",
-    "learn/line/sec_linear_scratch",
+    "example/regression-example",
+    "example/genetic-example",
 
     # 未来将添加更多包：
     # "crates/autograd",
@@ -24,5 +24,6 @@ optim = { path = "./crates/optim" }
 draw = { path = "./crates/draw" }
 formula = { path = "./crates/formula" }
 nn = { path = "./crates/nn" }
+genetic = { path = "./crates/genetic" }
 
 

@@ -4,15 +4,37 @@ use std::ops::Deref;
 pub struct LossResult {
     pub loss: f32,
     grad: Tensor,
+    batch_size: usize,
 }
 
 impl LossResult {
-    pub fn new(loss: f32, grad: Tensor) -> Self {
-        Self { loss, grad }
+    pub fn new(loss: f32, grad: Tensor, batch_size: usize) -> Self {
+        Self { loss, grad, batch_size }
     }
     
     pub fn grad(&self) -> &Tensor {
         &self.grad
+    }
+    
+    pub fn batch_size(&self) -> usize {
+        self.batch_size
+    }
+    
+    pub fn grad_mean(&self) -> Tensor {
+        let batch = self.batch_size;
+        if batch <= 1 {
+            self.grad.clone()
+        } else {
+            let sum_axis_result = self.grad.sum_axis(0);
+            let mean_data = sum_axis_result.map(move |_, v| v / batch as f32);
+            
+            // 如果原始梯度是 [batch, features]，返回 [features]（压缩batch维度）
+            if self.grad.shape().len() == 2 {
+                mean_data
+            } else {
+                mean_data
+            }
+        }
     }
 }
 
@@ -53,14 +75,21 @@ impl LossFunction for MSELoss {
         self.output_cache = Some(pred.clone());
         self.target_cache = Some(target.clone());
         
+        let pred_shape = pred.shape();
+        let batch_size = if pred_shape.len() == 2 { pred_shape[0] } else { 1 };
+        
         let diff = (pred - target).unwrap();
         let squared = diff.map(|_, x| x * x);
-        let loss = squared.sum() / pred.data().len() as f32;
         
-        let n = pred.data().len() as f32;
-        let grad = diff.map(move |_, x| 2.0 * x / n);
+        // Loss 是所有样本的平均
+        let loss = squared.sum() / batch_size as f32;
         
-        LossResult::new(loss, grad)
+        // 梯度也除以 batch_size，这样得到的是平均梯度
+        let scale = 2.0 / batch_size as f32;
+        let grad = diff.map(move |_, x| x * scale);
+        
+        // 返回梯度（已经是平均后的）
+        LossResult::new(loss, grad, batch_size)
     }
 }
 
