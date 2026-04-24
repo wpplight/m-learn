@@ -1,5 +1,5 @@
 [package]
-name = "nn-example"
+name = "regression-example"
 version = "0.1.0"
 edition = "2021"
 
@@ -7,3 +7,4 @@ edition = "2021"
 nn = { path = "../../crates/nn" }
 tensor = { path = "../../crates/tensor" }
 draw = { path = "../../crates/draw" }
+rand = "0.9"

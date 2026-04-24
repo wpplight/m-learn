@@ -28,11 +28,14 @@ impl Module for Sequential {
     }
     
     fn backward(&mut self, grad: &LossResult) -> Tensor {
-        let mut gradient = grad.grad().clone();
+        let mut grad_tensor = grad.grad().clone();
+        let batch_size = grad.batch_size();
+        
         for layer in self.layers.iter_mut().rev() {
-            gradient = layer.backward(&LossResult::new(0.0, gradient));
+            grad_tensor = layer.backward(&LossResult::new(0.0, grad_tensor, batch_size));
         }
-        gradient
+        
+        grad_tensor
     }
     
     fn update(&mut self, lr: f32) {

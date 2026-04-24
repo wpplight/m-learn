@@ -1,11 +1,11 @@
 use tensor::Tensor;
-use crate::Module;
 use crate::loss::LossResult;
+use crate::Module;
 
 #[derive(Clone)]
 pub struct Linear {
-    pub weight: Tensor,
-    pub bias: Tensor,
+    weight: Tensor,
+    bias: Tensor,
     input_cache: Tensor,
     weight_grad: Option<Tensor>,
     bias_grad: Option<Tensor>,
@@ -13,13 +13,11 @@ pub struct Linear {
 
 impl Linear {
     pub fn new(in_features: usize, out_features: usize) -> Self {
-        let scale = (6.0 / (in_features + out_features) as f32).sqrt();
-        let weight = Tensor::normal(vec![in_features, out_features], 0.0, scale).unwrap();
-        let bias = Tensor::zeros(vec![out_features]).unwrap();
+        let scale = (2.0 / (in_features + out_features) as f32).sqrt();
         Self {
-            weight,
-            bias,
-            input_cache: Tensor::zeros(vec![in_features]).unwrap(),
+            weight: Tensor::normal(vec![in_features, out_features], 0.0, scale).unwrap(),
+            bias: Tensor::zeros(vec![out_features]).unwrap(),
+            input_cache: Tensor::zeros(vec![0]).unwrap(),
             weight_grad: None,
             bias_grad: None,
         }
@@ -29,16 +27,16 @@ impl Linear {
 impl Module for Linear {
     fn forward(&mut self, x: &Tensor) -> Tensor {
         self.input_cache = x.clone();
-        let out = x.matmul(&self.weight).unwrap();
         
-        // Handle bias addition with broadcasting
+        let x_normalized = x.normalize_shape();
+        let out = x_normalized.matmul(&self.weight).unwrap();
+        
         let out_shape = out.shape();
         let bias_shape = self.bias.shape();
         
         if out_shape == bias_shape {
             (&out + &self.bias).unwrap()
         } else if out_shape.len() == 2 && bias_shape.len() == 1 {
-            // Broadcast bias across batch dimension
             let batch = out_shape[0];
             let out_features = bias_shape[0];
             let bias_data = self.bias.data();
@@ -56,54 +54,26 @@ impl Module for Linear {
             panic!("Unsupported shape combination: {:?} + {:?}", out_shape, bias_shape);
         }
     }
-
+    
     fn backward(&mut self, grad: &LossResult) -> Tensor {
         let grad_tensor = grad.grad();
-        let grad_shape = grad_tensor.shape();
-        let batch = if grad_shape.len() == 1 { 1 } else { grad_shape[0] };
-        let out_features = self.bias.shape()[0];
-        let in_features = *self.input_cache.shape().last().unwrap();
         
+        // dL/dx = grad @ W^T
         let d_l_dx = grad_tensor.matmul(&self.weight.transpose().unwrap()).unwrap();
         
-        let mut d_l_d_w_data = vec![0.0f32; in_features * out_features];
-        let input_data = self.input_cache.data();
-        let grad_data = grad_tensor.data();
+        // dL/dW = input^T @ grad
+        // 注意：这个 matmul 已经对 batch 维度求和了！
+        let input_transposed = self.input_cache.transpose().unwrap();
+        let d_l_dw = input_transposed.matmul(&grad_tensor).unwrap();
+        self.weight_grad = Some(d_l_dw);
         
-        if grad_shape.len() == 1 {
-            for o in 0..out_features {
-                for i in 0..in_features {
-                    d_l_d_w_data[i * out_features + o] = input_data[i] * grad_data[o];
-                }
-            }
-        } else {
-            for b in 0..batch {
-                for o in 0..out_features {
-                    for i in 0..in_features {
-                        d_l_d_w_data[i * out_features + o] += 
-                            input_data[b * in_features + i] * grad_data[b * out_features + o];
-                    }
-                }
-            }
-        }
-        
-        self.weight_grad = Some(Tensor::build(d_l_d_w_data, vec![in_features, out_features]).unwrap());
-        
-        if grad_shape.len() == 1 {
-            self.bias_grad = Some(grad_tensor.clone());
-        } else {
-            let mut bias_grad_data = vec![0.0f32; out_features];
-            for b in 0..batch {
-                for o in 0..out_features {
-                    bias_grad_data[o] += grad_data[b * out_features + o];
-                }
-            }
-            self.bias_grad = Some(Tensor::build(bias_grad_data, vec![out_features]).unwrap());
-        }
+        // dL/db = sum over batch（需要对 batch 求和）
+        let bias_grad = grad_tensor.sum_axis(0).squeeze();
+        self.bias_grad = Some(bias_grad);
         
         d_l_dx
     }
-
+    
     fn update(&mut self, lr: f32) {
         if let Some(w_grad) = &self.weight_grad {
             let update = w_grad.map(move |_, x| x * lr);
@@ -114,11 +84,11 @@ impl Module for Linear {
             self.bias = (&self.bias - &update).unwrap();
         }
     }
-
+    
     fn parameters(&self) -> Vec<Tensor> {
         vec![self.weight.clone(), self.bias.clone()]
     }
-
+    
     fn parameters_mut(&mut self) -> Vec<&mut Tensor> {
         vec![&mut self.weight, &mut self.bias]
     }
@@ -146,18 +116,19 @@ impl Module for ReLU {
         self.mask = x.map(|_, v| if v > 0.0 { 1.0 } else { 0.0 });
         x.map(|_, v| v.max(0.0))
     }
-
+    
     fn backward(&mut self, grad: &LossResult) -> Tensor {
         let grad_tensor = grad.grad();
+        
         (&self.mask * grad_tensor).unwrap()
     }
-
+    
     fn update(&mut self, _lr: f32) {}
-
+    
     fn parameters(&self) -> Vec<Tensor> {
         vec![]
     }
-
+    
     fn parameters_mut(&mut self) -> Vec<&mut Tensor> {
         vec![]
     }
@@ -190,6 +161,7 @@ impl Module for Tanh {
     
     fn backward(&mut self, grad: &LossResult) -> Tensor {
         let grad_tensor = grad.grad();
+        
         let tanh_grad = self.output_cache.map(|_, v| 1.0 - v * v);
         (&tanh_grad * grad_tensor).unwrap()
     }
